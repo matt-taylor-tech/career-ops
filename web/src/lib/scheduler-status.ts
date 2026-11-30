@@ -101,7 +101,7 @@ export async function schedulerStatus(): Promise<SchedulerStatus> {
   const root = careerOpsRoot();
   const runner = path.join(resolveCodeRoot(process.cwd(), process.env), "web", "scripts", "scheduled-jobs-runner.mjs");
   const runnerLock = scheduledRunnerResourcePath(scheduledStorePath(root));
-  const lock = readLockStatus(runnerLock, { staleMs: 25 * 60 * 1_000 * 3 + 60_000 });
+  const lock = readLockStatus(runnerLock, { staleMs: 60 * 60 * 1_000 * 3 + 60_000 });
   return {
     platform: process.platform,
     available: fs.existsSync(runner),

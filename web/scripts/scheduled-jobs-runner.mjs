@@ -22,7 +22,11 @@ import { scanFailureMessage } from "../src/lib/scheduled-scan-error.mjs";
 const CODE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const MAX_RUNS = 100;
 export const MAX_ATTEMPTS = 3;
-export const SCAN_TIMEOUT_MS = 25 * 60 * 1_000;
+// Mirrors MAX_LIMIT_PER_ATS in src/lib/explore.ts.
+const MAX_LIMIT_PER_ATS = 30000;
+// 60 minutes (Matt's fork; upstream 25): an uncapped four-ATS sweep of
+// ~27,800 boards outgrew 25 minutes in late 2026-11 (Workday alone ~11,900).
+export const SCAN_TIMEOUT_MS = 60 * 60 * 1_000;
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 export const QUEUE_CLAIM_STALE_MS = 30 * 1_000;
 
@@ -125,12 +129,20 @@ export function buildScanCommand(job) {
     : "greenhouse,lever,ashby,workday";
   // 30000 mirrors MAX_LIMIT_PER_ATS in src/lib/explore.ts: enough for every
   // board in the employer registry (27,806 across four ATS as of 2026-11-24).
-  const limit = numericFilter(filters.limitPerAts, 150, 50, 30000);
+  const limit = numericFilter(filters.limitPerAts, 150, 50, MAX_LIMIT_PER_ATS);
   return {
     script: "scan-ats-full.mjs",
     // --shuffle: a capped sweep otherwise re-scans the same alphabetical prefix
     // of each ATS dataset every run; a random sample reaches new companies daily.
-    args: ["--since", String(sinceDays), "--ats", ats, "--limit", String(limit), "--shuffle", "--json"],
+    // At the max limit every board is scanned and the scanner keeps dataset
+    // order anyway (sampleCompanies), so --shuffle only blocked
+    // --resume-if-compatible: a timed-out uncapped sweep restarted from zero
+    // every run instead of continuing (Matt's fork).
+    args: [
+      "--since", String(sinceDays), "--ats", ats, "--limit", String(limit),
+      ...(limit < MAX_LIMIT_PER_ATS ? ["--shuffle"] : []),
+      "--json",
+    ],
   };
 }
 

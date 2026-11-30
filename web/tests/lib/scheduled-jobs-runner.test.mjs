@@ -111,8 +111,12 @@ test("scan command honors the selected engine and bounded filters", () => {
   });
   assert.deepEqual(buildScanCommand({ engine: "full", filters }), {
     script: "scan-ats-full.mjs",
-    args: ["--since", "5", "--ats", "lever,ashby", "--limit", "30000", "--shuffle", "--json"],
+    args: ["--since", "5", "--ats", "lever,ashby", "--limit", "30000", "--json"],
   });
+  // A capped sweep still samples; only the uncapped one drops --shuffle so it can resume.
+  assert.deepEqual(buildScanCommand({ engine: "full", filters: { ...filters, limitPerAts: 2000 } }).args, [
+    "--since", "5", "--ats", "lever,ashby", "--limit", "2000", "--shuffle", "--json",
+  ]);
 });
 
 test("scheduled overlay falls back to portal title keywords and preserves hard location blocks", () => {
