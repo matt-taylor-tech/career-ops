@@ -9,7 +9,7 @@ import { cliSubstitutionNotice, cliUnavailableError, resolveCliOrFallback } from
 import { localISODate } from "@/lib/followups";
 import { accumulateTokens, createAgentTextJoiner, isFatalGenericStderr, killMsForKind, noOutputError, timeoutMessage } from "@/lib/run-cli-support.mjs";
 import { spawnHeadlessCli } from "@/lib/spawn-cli.mjs";
-import { careerOpsRoot, separateCodeRoot, readMemory, findReportFile, readInbox, readScanDates, readLanguageConfig } from "@/lib/career-ops";
+import { careerOpsRoot, readMemory, findReportFile, readInbox, readScanDates, readLanguageConfig } from "@/lib/career-ops";
 import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
 import { dataFolderMissingMessage, unsafeDataRootMessage } from "@/lib/core/data-root.mjs";
 import { resolvePdfPaths, type PdfPaths } from "@/lib/pdf-paths.mjs";
@@ -21,6 +21,7 @@ import { createReportEnvelopeFilter } from "@/lib/report-envelope.mjs";
 import { persistEvaluation, evaluateRunOutcome, evaluationOutcomeEvent } from "@/lib/report-persist.mjs";
 import { buildPrompt, isShellSafeCompanyName } from "@/lib/run-prompts.mjs";
 import { isTruncatedJd, prefetchJd } from "@/lib/jd-prefetch.mjs";
+import { isLocalInput, isWorkerReadLocalCapture, readLocalJd } from "@/lib/jd-local.mjs";
 import { runCoreCli } from "@/lib/core-cli";
 import { parseCoverRequest } from "@/lib/cover-brief.mjs";
 import { capabilitiesFor } from "@/lib/worker-capabilities.mjs";
@@ -78,9 +79,12 @@ export async function POST(req: Request) {
   const cliId = spec.id;
   const substitution = cliSubstitutionNotice(resolved);
   const capabilities = capabilitiesFor(kind);
-  if (!isCliAllowedForCapabilities(cliId, capabilities)) {
+  if (!isCliAllowedForCapabilities(cliId, capabilities, kind)) {
+    const error = capabilities.writes
+      ? `CLI '${cliId}' cannot run write-capable worker '${kind}' without a verified permission adapter.`
+      : `CLI '${cliId}' cannot run worker '${kind}': it cannot be kept from running shell commands.`;
     return new Response(
-      JSON.stringify({ error: `CLI '${cliId}' cannot run write-capable worker '${kind}' without a verified permission adapter.` }),
+      JSON.stringify({ error }),
       { status: 400, headers: { "Content-Type": "application/json" } },
     );
   }
@@ -152,6 +156,22 @@ export async function POST(req: Request) {
     );
   }
 
+  // A pasted job description is evaluated from its archive under jds/ (#7854):
+  // the text is read here, behind the reference and file checks in
+  // jd-local.mjs, and handed to the worker inline, so nothing is fetched. A
+  // plain PDF or HTML capture reference keeps its existing path: it is the run
+  // input, and the worker reads that file itself, as before. Any other `local:`
+  // input is refused before a worker or a tracker guard exists.
+  const localJd = kind === "evaluate" && isLocalInput(input) && !isWorkerReadLocalCapture(input) ? readLocalJd(careerOpsRoot(), input) : null;
+  if (localJd && !localJd.ok) {
+    return Response.json({ error: localJd.error }, { status: 400 });
+  }
+  // The same guard a prefetched JD gets below: text that carries the cut-off
+  // marker is not a whole posting, so it is not scored as one.
+  if (localJd && isTruncatedJd(localJd.text)) {
+    return Response.json({ error: "This job description says it was cut short (it contains \"[Job description truncated here:\"), so it was not scored. Paste the whole posting and try again. No AI run was started." }, { status: 422 });
+  }
+
   const today = localISODate();
 
   // Precompute deterministic scratch + final paths so the agent never chooses
@@ -206,9 +226,6 @@ export async function POST(req: Request) {
   const userTemplatesDir = dataRoot
     ? await resolveUserTemplatesDir(codeRoot, dataRoot)
     : undefined;
-  // The worker's cwd is the data root. When the checkout is elsewhere (Custom
-  // Data Directory layout) Claude is granted that directory too (Matt's fork).
-  const extraCodeDir = separateCodeRoot();
 
   // The profile's page_format, read once HERE: the prompt names the marker
   // before the run, and the render below reuses this stance instead of reading
@@ -230,7 +247,7 @@ export async function POST(req: Request) {
     // board that renders its JD from script data looks like an empty shell to the
     // worker and the run ends as "Needs review" on a live posting. null (plain
     // boards, any miss) leaves the worker on its WebFetch path.
-    const prefetch = kind === "evaluate" ? await prefetchJd(input, runCoreCli, req.signal) : null;
+    const prefetch = kind === "evaluate" && !localJd ? await prefetchJd(input, runCoreCli, req.signal) : null;
     // The caller went away while the JD was being read: do not start a worker for nobody.
     if (req.signal.aborted) {
       if (writeToken !== null) releaseTrackerWrite(writeToken);
@@ -265,6 +282,7 @@ export async function POST(req: Request) {
       evaluationInstructions: instructionFile?.reference,
       prefetchedJd,
       closedEvidence,
+      localJd: localJd?.ok ? { reference: localJd.reference, text: localJd.text } : null,
     });
 
     const isClaude = cliId === "claude";
@@ -282,7 +300,9 @@ export async function POST(req: Request) {
     // stdout matches spec.parseEvent below; spec.args stays the plain-text argv the
     // envelope-parsing routes rely on.
     const buildArgs = (p: string) =>
-      isClaude ? claudeCliArgs({ kind, prompt: p, addDirs: extraCodeDir ? [extraCodeDir] : [] }) : (spec.streamArgs ?? spec.args)(p);
+      isClaude
+        ? claudeCliArgs({ kind, prompt: p, codeRoot: path.resolve(codeRoot) === path.resolve(careerOpsRoot()) ? undefined : codeRoot })
+        : (spec.streamArgs ?? spec.args)(p);
     // The prompt inlines the whole _profile.md (#4003), so it can outgrow the OS
     // command-line limit (ENAMETOOLONG on Windows). Every kind that reaches here
     // can Read (see TOOL_SCOPES), so an oversized prompt goes to a file under the

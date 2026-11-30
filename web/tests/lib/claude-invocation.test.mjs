@@ -284,20 +284,15 @@ test("argValue: absent or dangling flags yield an empty string, not a crash", ()
   assert.equal(argValue(["--allowedTools"], "--allowedTools"), "");
 });
 
-test("claudeCliArgs: addDirs adds one --add-dir per directory and changes no tool grant", () => {
-  // Given the Custom Data Directory layout, where the checkout is not the cwd
-  const plain = claudeCliArgs({ kind: "pdf", prompt: "x" });
-  const split = claudeCliArgs({ kind: "pdf", prompt: "x", addDirs: ["/code", ""] });
+test("claudeCliArgs: --add-dir names the code root only when one is given", () => {
+  // Given a split-root install, whose worker runs in the data root
+  const split = claudeCliArgs({ kind: "pdf", prompt: "p", codeRoot: "/srv/code" });
+  // Then the code root is granted to the worker, after the tool flags
+  assert.equal(argValue(split, "--add-dir"), "/srv/code");
+  assert.ok(split.indexOf("--add-dir") > split.indexOf("--disallowedTools"));
 
-  // Then the checkout is granted, blank entries are dropped...
-  const i = split.indexOf("--add-dir");
-  assert.equal(split[i + 1], "/code");
-  assert.equal(split.filter((a) => a === "--add-dir").length, 1);
-  // ...and the tool scope that ships is byte-identical to the plain run
-  for (const flag of ["--allowedTools", "--disallowedTools"]) {
-    assert.equal(argValue(split, flag), argValue(plain, flag));
-  }
-  // And with no addDirs (the single-checkout layout) the argv carries no --add-dir at all
-  assert.ok(!plain.includes("--add-dir"));
-  assert.deepEqual(claudeCliArgs({ kind: "pdf", prompt: "x", addDirs: [] }), plain);
+  // And a single-root install gets the argv it always had
+  const single = claudeCliArgs({ kind: "pdf", prompt: "p" });
+  assert.ok(!single.includes("--add-dir"));
+  assert.deepEqual(single, split.slice(0, single.length));
 });
