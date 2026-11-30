@@ -18,6 +18,7 @@ import {
 } from "../../src/lib/scheduled-jobs-store.mjs";
 import {
   buildScanCommand,
+  jobCheckpointPath,
   claimDueJob,
   claimManualJob,
   enqueueDueJobs,
@@ -759,7 +760,7 @@ function writePortals(dir) {
 function writeCheckpoint(dir, body) {
   const cache = path.join(dir, "data", "cache");
   fs.mkdirSync(cache, { recursive: true });
-  fs.writeFileSync(path.join(cache, "ats-full-checkpoint.json"), JSON.stringify(body), "utf8");
+  fs.writeFileSync(path.join(cache, `ats-full-checkpoint-${JOB_ID}.json`), JSON.stringify(body), "utf8");
 }
 
 test("a full scan continues a matching checkpoint and leaves the portals command alone", () => {
@@ -904,7 +905,7 @@ test("a full scan that exits 0 at the time limit is not a finished empty run", (
     assert.equal(unread.state, "failed");
     assert.equal(unread.message, "Scanner exited 0 without a readable result.");
 
-    fs.rmSync(path.join(temp, "data", "cache", "ats-full-checkpoint.json"), { force: true });
+    fs.rmSync(path.join(temp, "data", "cache", `ats-full-checkpoint-${JOB_ID}.json`), { force: true });
     attempts = 0;
     const noCheckpoint = executeJob(temp, job, {
       spawnFn: () => {
@@ -1002,6 +1003,31 @@ test("a resolver outage is an incomplete sweep, and a missed checkpoint does not
     assert.equal(unsaved.state, "failed");
     assert.equal(unsaved.rolesFound, 0);
     assert.equal(unsaved.message, "Resolver stopped the sweep. 2 matching roles were not saved.");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("each scheduled job gets its own checkpoint file and ignores the shared one", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "career-ops-scheduled-own-cp-"));
+  writePortals(temp);
+  const job = { id: JOB_ID, engine: "full", filters: {}, timezone: "UTC" };
+  try {
+    const own = path.join(temp, "data", "cache", `ats-full-checkpoint-${JOB_ID}.json`);
+    assert.equal(jobCheckpointPath(temp, job), own);
+    // A shared-file checkpoint from another sweep must not trigger a resume.
+    const cache = path.join(temp, "data", "cache");
+    fs.mkdirSync(cache, { recursive: true });
+    fs.writeFileSync(path.join(cache, "ats-full-checkpoint.json"), JSON.stringify({ version: 1, current: null }), "utf8");
+    let seen = null;
+    executeJob(temp, job, {
+      spawnFn: (_cmd, args, opts) => {
+        seen = { args, env: opts.env };
+        return { status: 0, stdout: JSON.stringify({ offers: [] }), stderr: "" };
+      },
+    });
+    assert.equal(seen.env.CAREER_OPS_SCAN_CHECKPOINT, own);
+    assert.equal(seen.args.includes("--resume-if-compatible"), false);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

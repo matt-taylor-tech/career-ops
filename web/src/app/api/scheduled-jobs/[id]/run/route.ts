@@ -10,7 +10,8 @@ import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const TIMEOUT_MS = 76 * 60 * 1_000;
+// Three 60-minute scanner attempts plus a minute (Matt's fork; upstream 76 for 25-minute attempts).
+const TIMEOUT_MS = 181 * 60 * 1_000;
 const KILL_GRACE_MS = 5_000;
 const MAX_OUTPUT = 512 * 1024;
 

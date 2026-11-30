@@ -151,7 +151,12 @@ const RESOLVER_FAILURE_LIMIT = 50;
 // Anchored too (#3510): a sweep resumed from a different directory found no
 // checkpoint and silently restarted a multi-hour run from zero — the one failure
 // mode --resume exists to prevent.
-const CHECKPOINT_PATH = path.join(DATA_ROOT, 'data/cache/ats-full-checkpoint.json');
+// CAREER_OPS_SCAN_CHECKPOINT (Matt's fork) gives one sweep its own file, so two
+// scheduled jobs over different ATS sets don't overwrite each other's progress.
+// Relative paths resolve against the data root, like the default.
+const CHECKPOINT_PATH = process.env.CAREER_OPS_SCAN_CHECKPOINT?.trim()
+  ? path.resolve(DATA_ROOT, process.env.CAREER_OPS_SCAN_CHECKPOINT.trim())
+  : path.join(DATA_ROOT, 'data/cache/ats-full-checkpoint.json');
 const CHECKPOINT_EVERY = 500;
 const DEAD_BOARDS_PATH = path.join(DATA_ROOT, 'data/dead-boards.tsv');
 

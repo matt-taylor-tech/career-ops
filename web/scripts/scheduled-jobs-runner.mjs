@@ -196,9 +196,17 @@ function writeJobPortals(root, job) {
   return tempPath;
 }
 
-function readFullCheckpoint(root) {
+// One checkpoint per scheduled job (Matt's fork): the scanner's shared default
+// file let two full-scan jobs over different ATS sets clobber each other's
+// resume point. Passed to the scanner as CAREER_OPS_SCAN_CHECKPOINT.
+export function jobCheckpointPath(root, job) {
+  const id = typeof job?.id === "string" && /^[A-Za-z0-9-]+$/.test(job.id) ? job.id : null;
+  return path.join(root, "data", "cache", id ? `ats-full-checkpoint-${id}.json` : "ats-full-checkpoint.json");
+}
+
+function readFullCheckpoint(root, job) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(root, "data", "cache", "ats-full-checkpoint.json"), "utf8"));
+    return JSON.parse(fs.readFileSync(jobCheckpointPath(root, job), "utf8"));
   } catch {
     return null;
   }
@@ -215,8 +223,8 @@ function checkpointCurrentResumable(current) {
     && current.deferred.every((index) => Number.isInteger(index) && index >= 0);
 }
 
-function hasResumableCheckpointShape(root) {
-  const checkpoint = readFullCheckpoint(root);
+function hasResumableCheckpointShape(root, job) {
+  const checkpoint = readFullCheckpoint(root, job);
   if (!checkpoint || checkpoint.version !== 1) return false;
   return checkpointCurrentResumable(checkpoint.current);
 }
@@ -303,7 +311,7 @@ export function executeJob(root, job, options = {}) {
       tempPortals = writeJobPortals(root, job);
       const command = buildScanCommand(job);
       const args = [...command.args];
-      if (command.script === "scan-ats-full.mjs" && hasResumableCheckpointShape(root)) args.push("--resume-if-compatible");
+      if (command.script === "scan-ats-full.mjs" && hasResumableCheckpointShape(root, job)) args.push("--resume-if-compatible");
       const scanRunId = `${startedAt}-${attempt}-${randomUUID()}`;
       const result = spawnFn(
         process.execPath,
@@ -318,6 +326,7 @@ export function executeJob(root, job, options = {}) {
             // and a fallback checkpoint write keeps the previous savedAt, so
             // the timestamp cannot say which attempt saved the roles.
             CAREER_OPS_SCAN_RUN: scanRunId,
+            CAREER_OPS_SCAN_CHECKPOINT: jobCheckpointPath(root, job),
             // The scanner runs with cwd = the checkout; a relative override is
             // resolved here, the way the web resolves it, so both read one file.
             ...(process.env.CAREER_OPS_PROFILE?.trim() ? { CAREER_OPS_PROFILE: getProfilePath(root) } : {}),
@@ -353,10 +362,10 @@ export function executeJob(root, job, options = {}) {
           // partialSave counts only when this attempt stamped it. An older
           // count stays in the checkpoint and is not reported as this run's.
           if (result.error?.code === "ETIMEDOUT") {
-            const checkpoint = readFullCheckpoint(root);
+            const checkpoint = readFullCheckpoint(root, job);
             const partial = checkpoint?.partialSave;
             const thisRun = partial?.runId === scanRunId;
-            const available = Boolean(checkpoint?.current) && hasResumableCheckpointShape(root);
+            const available = Boolean(checkpoint?.current) && hasResumableCheckpointShape(root, job);
             return stoppedSweepResult(
               startedAt,
               attempt,
