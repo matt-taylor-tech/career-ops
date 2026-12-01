@@ -38,6 +38,7 @@ import { PageFrame } from "@/components/page-frame";
 import { ApplicationTimeline } from "@/components/application-timeline";
 import type { ApplicationTimeline as Timeline } from "@/lib/application-timeline-server";
 import { RoleChangeRadar } from "@/components/role-change-radar";
+import { ApplicationQuestions } from "@/components/answers/application-questions";
 
 // Progressive disclosure of the report. Current oferta.md writes letter F as
 // Interview Plan (STAR+R), not a verdict — never promote by letter (#3416).
@@ -315,6 +316,13 @@ export function ReportView({
               guessing one from the report would surface another company's
               history. */}
           {app?.company && <CompanyEvidence company={app.company} />}
+          {/* Follow-up questions the application asks. Deliberately outside the
+              report prose: it is an editable working surface, not a rendered
+              block, and it must work even when the apply flow cannot open the
+              employer's form. */}
+          <div className="print:hidden">
+            <ApplicationQuestions n={id} />
+          </div>
           <div className="print:hidden">
             <ScoreMethodology />
           </div>
