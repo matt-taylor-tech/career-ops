@@ -16,7 +16,9 @@ import { describeSpawn } from './helpers/describe-spawn.mjs';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const POSTING = 'https://job-boards.greenhouse.io/fictional-employer/jobs/12345';
 
-function runFetchJd(preloadBody) {
+const WORKDAY_POSTING = 'https://fictional.wd1.myworkdayjobs.com/External/job/Remote/Fixture-Engineer_R123';
+
+function runFetchJd(preloadBody, posting = POSTING) {
   const dir = mkdtempSync(join(tmpdir(), 'fetch-jd-exit-'));
   try {
     const preload = join(dir, 'preload.mjs');
@@ -28,7 +30,7 @@ setHostResolver(async () => ['93.184.216.34']);
 const exit = process.exit;
 process.exit = (code) => { writeSync(2, 'process.exit called with ' + code + '\\n'); exit(99); };
 ${preloadBody}`);
-    return spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, join(ROOT, 'fetch-jd.mjs'), POSTING],
+    return spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, join(ROOT, 'fetch-jd.mjs'), posting],
       // Either variable set in the caller's shell makes the page fetch miss
       // before the stubbed status is read.
       { cwd: ROOT, encoding: 'utf8', timeout: 20000, env: { ...process.env, CAREER_OPS_NO_DNS_CACHE: '', NODE_USE_ENV_PROXY: '' } });
@@ -57,4 +59,25 @@ process.stdout.write = () => { throw new Error('stdout closed'); };`);
   assert.equal(result.status, 1, describeSpawn(result));
   assert.equal(result.stdout, '');
   assert.equal(result.stderr, 'fetch-jd: unexpected error — stdout closed\n');
+});
+
+// Workday: the per-job CXS endpoint, read through the provider transport
+// (#7785) — which keeps this test's fetch stub in charge.
+const workdayStub = (info) => `globalThis.fetch = async (u) => {
+  if (!String(u).includes('/wday/cxs/fictional/External/job/Remote/Fixture-Engineer_R123')) return new Response('', { status: 500 });
+  return new Response(JSON.stringify({ jobPostingInfo: ${JSON.stringify(info)} }), { headers: { 'content-type': 'application/json' } });
+};`;
+
+test('a live Workday posting prints its JD from the CXS API and exits 0', () => {
+  const result = runFetchJd(workdayStub({ title: 'Fixture Engineer', jobDescription: '<p>Runs fixture servers.</p>', location: 'Remote', jobReqId: 'R123', canApply: true }), WORKDAY_POSTING);
+  assert.equal(result.status, 0, describeSpawn(result));
+  assert.match(result.stdout, /^Fixture Engineer\n\n/);
+  assert.match(result.stdout, /Req ID: R123/);
+  assert.match(result.stdout, /Runs fixture servers\./);
+});
+
+test('a Workday posting with canApply: false exits 3 as closed', () => {
+  const result = runFetchJd(workdayStub({ title: 'Fixture Engineer', jobDescription: '<p>Runs fixture servers.</p>', canApply: false }), WORKDAY_POSTING);
+  assert.equal(result.status, 3, describeSpawn(result));
+  assert.equal(result.stdout, 'CLOSED_POSTING Workday canApply: false');
 });

@@ -227,6 +227,14 @@ try {
   } else {
     fail(`normalizeWorkdayJob canApply => ${JSON.stringify(closed)}`);
   }
+  // ...and flags it closed, so fetch-jd.mjs exits 3 instead of printing a JD.
+  if (closed?.closed === true && closed.evidence === 'Workday canApply: false') {
+    pass('normalizeWorkdayJob flags canApply: false as closed');
+  } else {
+    fail(`normalizeWorkdayJob closed flag => ${JSON.stringify(closed)}`);
+  }
+  if (wd && wd.closed === undefined) pass('normalizeWorkdayJob leaves a live posting unflagged');
+  else fail(`normalizeWorkdayJob live closed flag => ${JSON.stringify(wd?.closed)}`);
 
   // Anything that isn't a job payload, or carries no description, returns null
   // so the caller falls through to the browser instead of emitting an empty JD.

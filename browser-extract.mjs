@@ -258,11 +258,16 @@ export function normalizeWorkdayJob(json, postingUrl, textCap = JD_TEXT_CAP) {
   if (str(info.jobReqId)) meta.push(`Req ID: ${str(info.jobReqId)}`);
   if (info.canApply === false) meta.push('Applications closed (canApply: false)');
 
-  return {
+  const result = {
     url: postingUrl,
     title: compactText(str(info.title), 300),
     text: compactText([meta.join('\n'), body].filter(Boolean).join('\n\n'), textCap),
   };
+  // The marker stays in the text for callers that read it (openrouter-runner,
+  // jd mode); the flag lets fetch-jd.mjs exit 3 with CLOSED_POSTING and lets
+  // batch/jd-rescue.mjs end its chain, as Ashby's isListed: false already does.
+  if (info.canApply === false) Object.assign(result, { closed: true, evidence: 'Workday canApply: false' });
+  return result;
 }
 
 /**
@@ -303,20 +308,24 @@ async function fetchWorkdayJd(apiUrl, postingUrl, textCap, timeoutMs) {
   // the request that actually leaves the process.
   if (rejectPrivateOrInvalid(apiUrl)) return null;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(timeoutMs, WORKDAY_TIMEOUT_MS));
+  // Through the provider transport, not the global fetch: Cloudflare in front
+  // of Workday answers native Node fetch with a 429 whatever the headers, the
+  // ALPN fingerprint the scanner already works around (#7785), while curl and
+  // node:https get a 200 on the same URL at the same moment (measured
+  // 2026-12-01 on four tenants). fetchJson sends an unstubbed native fetch
+  // through the undici Agent that omits ALPNProtocols, reads the body under its
+  // own timeout, and leaves a test's fetch stub in charge.
   try {
-    const res = await fetch(apiUrl, {
+    const json = await fetchJson(apiUrl, {
       headers: { accept: 'application/json', 'user-agent': DEFAULT_USER_AGENT },
       redirect: 'error', // a redirect off the derived host is not one to follow
-      signal: controller.signal,
+      timeoutMs: Math.max(timeoutMs, WORKDAY_TIMEOUT_MS),
     });
-    if (!res.ok) return await discard(res);
-    return normalizeWorkdayJob(await res.json(), postingUrl, textCap);
+    return normalizeWorkdayJob(json, postingUrl, textCap);
   } catch {
+    // Non-2xx (HttpError), transport failure, timeout or unparseable body:
+    // inconclusive, so the caller falls through as the comment above says.
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
