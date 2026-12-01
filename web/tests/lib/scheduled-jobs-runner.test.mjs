@@ -1027,6 +1027,9 @@ test("each scheduled job gets its own checkpoint file and ignores the shared one
       },
     });
     assert.equal(seen.env.CAREER_OPS_SCAN_CHECKPOINT, own);
+    // The scanner stops itself before the hard kill, which skips its SIGTERM handler on Windows.
+    const deadline = Number(seen.env.CAREER_OPS_SCAN_DEADLINE_MS);
+    assert.ok(deadline > Date.now() && deadline < Date.now() + SCAN_TIMEOUT_MS);
     assert.equal(seen.args.includes("--resume-if-compatible"), false);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });

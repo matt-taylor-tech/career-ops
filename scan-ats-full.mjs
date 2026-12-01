@@ -2141,6 +2141,24 @@ async function main() {
     process.on('SIGINT', () => stopOn('SIGINT', 130));
   }
 
+  // Self-imposed deadline (Matt's fork). On Windows a parent's timeout kill
+  // (spawnSync `timeout`, child.kill) is TerminateProcess: no SIGTERM handler
+  // runs, so a timed-out sweep lost every match. The scheduled runner passes
+  // CAREER_OPS_SCAN_DEADLINE_MS (epoch ms) ahead of its own kill; reaching it
+  // runs the same graceful stop as a real SIGTERM — save the matches so far,
+  // write the resume point, report stoppedEarly.
+  const deadlineMs = Number(process.env.CAREER_OPS_SCAN_DEADLINE_MS);
+  if (Number.isFinite(deadlineMs) && deadlineMs > 0) {
+    const wait = Math.max(0, deadlineMs - Date.now());
+    const timer = setTimeout(() => {
+      if (mainSettled) return;
+      console.error(`
+⏱  scan deadline reached — stopping gracefully.`);
+      process.emit('SIGTERM');
+    }, wait);
+    timer.unref?.();
+  }
+
 
   const snapshotCounters = () => ({
     totalCompaniesScanned, totalErrors, totalRetiredBoardsSkipped,

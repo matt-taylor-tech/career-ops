@@ -27,6 +27,10 @@ const MAX_LIMIT_PER_ATS = 30000;
 // 60 minutes (Matt's fork; upstream 25): an uncapped four-ATS sweep of
 // ~27,800 boards outgrew 25 minutes in late 2026-11 (Workday alone ~11,900).
 export const SCAN_TIMEOUT_MS = 60 * 60 * 1_000;
+// The scanner stops itself this long before SCAN_TIMEOUT_MS (CAREER_OPS_SCAN_DEADLINE_MS),
+// leaving time to save matches and the checkpoint before the hard kill, which on
+// Windows skips its SIGTERM handler entirely (Matt's fork).
+export const SCAN_STOP_GRACE_MS = 3 * 60 * 1_000;
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 export const QUEUE_CLAIM_STALE_MS = 30 * 1_000;
 
@@ -327,6 +331,7 @@ export function executeJob(root, job, options = {}) {
             // the timestamp cannot say which attempt saved the roles.
             CAREER_OPS_SCAN_RUN: scanRunId,
             CAREER_OPS_SCAN_CHECKPOINT: jobCheckpointPath(root, job),
+            CAREER_OPS_SCAN_DEADLINE_MS: String(Date.now() + SCAN_TIMEOUT_MS - SCAN_STOP_GRACE_MS),
             // The scanner runs with cwd = the checkout; a relative override is
             // resolved here, the way the web resolves it, so both read one file.
             ...(process.env.CAREER_OPS_PROFILE?.trim() ? { CAREER_OPS_PROFILE: getProfilePath(root) } : {}),
