@@ -73,7 +73,7 @@ test("per-row search and sort keys are precomputed, not derived per keystroke", 
 test("the tab strip reads precomputed counts, not a scan per tab", () => {
   assert.match(
     src,
-    /const tabCounts = useMemo\(\(\) => pipelineTabCounts\(visibleApplications\), \[visibleApplications\]\)/,
+    /const tabCounts = useMemo\(\(\) => pipelineTabCounts\(locatedApplications\), \[locatedApplications\]\)/,
     "tab counts must be memoized on the row list",
   );
   assert.doesNotMatch(
