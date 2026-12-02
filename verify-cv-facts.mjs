@@ -117,7 +117,12 @@ const DOTTED_NAME_RE = /^(?:\.[\p{L}\p{N}]{2,}|[\p{L}\p{N}][\p{L}\p{N}+#-]+(?:\.
 const LETTER_RE = /\p{L}/u;
 const TOOL_PHRASE_PATTERN = /^(?=.{1,80}$)[\p{L}\p{N}.][\p{L}\p{N}+#./-]*(?:\s+[\p{L}\p{N}.][\p{L}\p{N}+#./-]*){0,2}$/u;
 const DELEGATED_PARTY_RE = /\b(?:vendors?|agenc(?:y|ies)|contractors?|consultanc(?:y|ies)|consultants?|external teams?|outsourc(?:ed|ing)|implementation partners?)\b/i;
-const DELEGATION_RE = /\b(?:commissioned|coordinated|directed|engaged|hired|managed|oversaw|partnered with|supervised)\b/i;
+// "managed" is also an adjective in product names ("managed SD-WAN", "managed
+// services", "managed identities"), so it delegates only when its object is
+// the third party itself: "managed vendor Acme", "managed the contractors".
+// A bare "managed" beside an unrelated "vendors" read a candidate's own
+// standardization summary as delegated work and blocked their real bullets.
+const DELEGATION_RE = /\b(?:commissioned|coordinated|directed|engaged|hired|oversaw|partnered with|supervised)\b|\bmanaged\s+(?:(?:the|a|an|our|their|two|three|several|multiple|external|outside|third-party|offshore)\s+){0,2}(?:vendors?|agenc(?:y|ies)|contractors?|consultanc(?:y|ies)|consultants?|external teams?|outsourc(?:ed|ing)|implementation partners?|MSPs?)\b/i;
 const EXECUTION_VERBS = 'authored|built|coded|developed|engineered|fine[- ]tuned|implemented|programmed|wrote';
 const DIRECT_AUTHORSHIP_SIGNAL_RE = new RegExp(String.raw`\b(?:${EXECUTION_VERBS})\b`, 'i');
 // Allow department and descriptive modifiers before "team". Exclude clause
@@ -1556,7 +1561,10 @@ const LATEX_SKILL_ROW_RE = /^\s*(?:\\textbf\{(?:[^{}]|\{[^{}]*\})*\}\{: \})?\{((
 
 function skillTokens(text) {
   const tokens = [];
-  for (const piece of String(text).split(/[,;|•·]/)) {
+  // A "Label: item" tag ("Networking: DNS") is two tokens. Read whole, the
+  // label and the first item formed a tool name no source could contain.
+  // The colon must be followed by whitespace, so "C#:" and URLs stay intact.
+  for (const piece of String(text).split(/[,;|•·]|:\s+/)) {
     for (const part of piece.split(/\s+\b(?:and|or)\b\s+/i)) {
       const trimmed = part.replace(/^(?:and|or)\b\s+/i, '').trim();
       if (trimmed) tokens.push(trimmed);

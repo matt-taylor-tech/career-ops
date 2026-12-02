@@ -1,5 +1,5 @@
 import { pass, fail } from './helpers.mjs';
-import { assertFacts, delegatedAuthorshipClaims, factClaims, verifyFacts } from '../verify-cv-facts.mjs';
+import { assertFacts, delegatedAuthorshipClaims, factClaims, skillToolClaims, verifyFacts } from '../verify-cv-facts.mjs';
 import { mkdtempSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -699,6 +699,41 @@ Cut latency by 33\%.
       && checkEvidence('Our team built the login screen and implemented the kiosk integration layer.').verdict === 'pass') {
     pass('each coordinated claim keeps its object and inherited subject');
   } else fail('coordinated authorship claims were attributed to the wrong party');
+
+  // "managed" as an adjective is not delegation. A standardization summary
+  // naming "managed SD-WAN" and "vendors" blocked the candidate's own bullet.
+  const adjectivalManaged = [
+    'Standardized offices on Meraki networks on the path to managed SD-WAN, a Dell laptop line, and common licensing, vendors, and support operations.',
+    'Built Intune endpoint and patch management for about 1,300 endpoints: Autopilot, BitLocker, staggered update rings, and Windows LAPS.',
+  ].join('\n');
+  const adjectivalClaims = delegatedAuthorshipClaims(
+    'Built Intune endpoint and patch management for about 1,300 endpoints: staggered update rings and Windows LAPS.',
+    adjectivalManaged,
+  );
+  const managedVendor = delegatedAuthorshipClaims(
+    'Built the Intune endpoint rollout for the field offices.',
+    'Managed vendor Acme through the Intune endpoint rollout for the field offices.',
+  );
+  const managedTheContractors = delegatedAuthorshipClaims(
+    'Built the Intune endpoint rollout for the field offices.',
+    'Managed the outside contractors on the Intune endpoint rollout for the field offices.',
+  );
+  if (adjectivalClaims.length === 0
+      && managedVendor.some(c => c.kind === 'authorship')
+      && managedTheContractors.some(c => c.kind === 'authorship')) {
+    pass('adjectival "managed" is not delegation; "managed <third party>" still is');
+  } else {
+    fail(`managed delegation misread: ${JSON.stringify({ adjectivalClaims, managedVendor, managedTheContractors })}`);
+  }
+
+  // A "Label: item" competency tag is two tokens, not one tool name.
+  const labelTag = skillToolClaims('<span class="competency-tag">Networking: DNS</span><span class="competency-tag">C#: .NET</span>');
+  const labelValues = labelTag.map(c => c.value);
+  if (labelValues.includes('networking') && labelValues.includes('dns') && !labelValues.includes('networking: dns')) {
+    pass('a "Label: item" competency tag is read as label and item');
+  } else {
+    fail(`label-prefixed competency tag read as one tool: ${JSON.stringify(labelValues)}`);
+  }
 
   // Scope-verb inflation and unsourced adoption claims (#3685), end to end
   // through verifyFacts and its real source files. Both cases below were passed
